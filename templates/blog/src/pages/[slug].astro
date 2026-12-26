@@ -1,0 +1,62 @@
+---
+// SPDX-License-Identifier: MIT
+/**
+ * @fileoverview One WordPress page (or a local MDX page from src/content/pages/),
+ * plus the post detail in a `routes.posts: "flat"` profile (Proposal 223 §8b.8).
+ *
+ * The static front page (manifest.frontPage) renders at `/` instead, so it is
+ * skipped here to keep one canonical URL.
+ *
+ * A `routes.posts: "flat"` profile serves its post detail pages at `/<slug>/` —
+ * this route (a dynamic single segment) out-prioritises the `posts/[...parts]`
+ * catch-all, so it owns the flat slug. A page always wins over a post on a
+ * slug collision, but the scaffold refuses the collision up front
+ * (`assertFlatPostRoutes`), so a flat profile never builds with one.
+ */
+import PageDetail from '../components/PageDetail.astro';
+import PostDetail from '../components/PostDetail.astro';
+import manifest from '../../nvoos.json';
+import { getCollection } from 'astro:content';
+import { resolvePostRouteShape } from '../lib/post-routes.ts';
+
+import { entryKey } from '../lib/cache-keys.ts';
+
+export async function getStaticPaths() {
+	// NOTE: Astro hoists `getStaticPaths` into its own module chunk; the shape
+	// must be read INSIDE it (a module-level const is not in scope there).
+	const postShape = resolvePostRouteShape((manifest as { routes?: { posts?: string } }).routes?.posts);
+	const pages = await getCollection('pages');
+	const pagePaths = pages
+		.filter((page) => page.data.slug !== manifest.frontPage)
+		.map((page) => ({
+			params: { slug: page.data.slug },
+			// The sanitized body HTML is extracted HERE (server context) —
+			// getStaticPaths props are serialized and the store's `rendered`
+			// object does not survive that trip; a plain string prop does.
+			props: { kind: 'page' as const, page, body: page.rendered?.html },
+			cacheKey: entryKey(page),
+		}));
+
+	if (postShape !== 'flat') {
+		return pagePaths;
+	}
+	const pageSlugs = new Set(pages.map((page) => page.data.slug));
+	const posts = (await getCollection('posts')).filter((post) => !pageSlugs.has(post.data.slug));
+	return [
+		...pagePaths,
+		...posts.map((post) => ({
+			params: { slug: post.data.slug },
+			props: { kind: 'post' as const, post, body: post.rendered?.html },
+			cacheKey: entryKey(post),
+		})),
+	];
+}
+
+const props = Astro.props;
+---
+
+{props.kind === 'post' ? (
+	<PostDetail post={props.post} body={props.body} postShape={resolvePostRouteShape((manifest as { routes?: { posts?: string } }).routes?.posts)} />
+) : (
+	<PageDetail page={props.page} body={props.body} />
+)}
