@@ -1,0 +1,34 @@
+---
+// SPDX-License-Identifier: MIT
+/**
+ * @fileoverview Image galleries rebuilt as a responsive grid.
+ *
+ * SmartImage owns sizing and lazy loading; the column count comes from the
+ * section facts rather than a hardcoded breakpoint.
+ */
+import type { SemanticSection } from '../../forge/semantic.ts';
+import type { SectionTheme } from '../../lib/sections.generated.ts';
+import SectionLinks from './SectionLinks.astro';
+import SectionTitle from './SectionTitle.astro';
+import SmartImage from '../SmartImage.astro';
+
+interface Props {
+	section: SemanticSection;
+	theme?: SectionTheme;
+}
+
+const { section, theme } = Astro.props;
+const { title, media } = section.slots;
+---
+
+{media && media.length > 0 && (
+	<section class="ds-section">
+		<SectionTitle title={title} theme={theme} />
+		<div class="ds-gallery">
+			{media.map((image) => (
+				<SmartImage src={image.src} alt={image.alt ?? ''} sizes="(min-width: 768px) 33vw, 100vw" layout="constrained" />
+			))}
+		</div>
+		<SectionLinks section={section} />
+	</section>
+)}

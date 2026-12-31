@@ -1,0 +1,100 @@
+---
+// SPDX-License-Identifier: MIT
+/**
+ * @fileoverview Optimize WordPress media with Astro Image (responsive WebP/AVIF, lazy), and pass through anything else (CDN hosts, external domains) as a plain <img>. The authorization gate mirrors `image.domains` in astro.config.mjs (see src/lib/media.ts) and repairs a stale absolute
+ *
+ * media URL to the configured CMS origin first — a site that moved domains
+ * keeps its optimized images instead of falling back to a dead hotlink.
+ */
+import { Image } from 'astro:assets';
+import { isAuthorizedImageUrl, repairMediaUrl } from '../lib/media.ts';
+import { probeRemoteImage, type ImageProbeResult } from '../lib/image-host-probe.ts';
+import {
+	imageLoadingProps,
+	imageSizeProps,
+	type ResponsiveLayout,
+} from '../lib/image-layout.ts';
+
+interface Props {
+	/** Intrinsic dimensions for the plain-<img> fallback. A proxied CMS image
+	 *  is not optimized by Astro, so the browser needs the ratio up front or
+	 *  the band jumps as it loads. */
+	width?: number;
+	height?: number;
+	src?: string;
+	alt?: string;
+	class?: string;
+	sizes?: string;
+	/** Eager for above-the-fold media (the LCP image); everything else
+	 *  stays lazy — the responsive-image default (web.dev). */
+	eager?: boolean;
+	/** LCP hint: eager + `fetchpriority="high"`. Additive to `eager`. */
+	priority?: boolean;
+	/** Astro responsive layout. Absent keeps the explicit width ladder so the
+	 *  band geometry contract does not move. */
+	layout?: ResponsiveLayout;
+	/** Inline style for the rendered `<img>` — the measured media box (a band's
+	 *  lane height + `object-fit`) has to reach the element itself. */
+	style?: string;
+}
+
+const { src, alt = '', class: className, sizes, width, height, eager = false, priority = false, layout, style } = Astro.props;
+const sizeProps = imageSizeProps({ layout });
+const { loading, fetchpriority } = imageLoadingProps(eager, priority);
+
+// `alt` is typed as a string, but the value arrives from parsed builder markup,
+// where a valueless `alt` attribute can survive as a non-string. `?? ''` does
+// not catch that: Astro renders a boolean prop as a BARE attribute (`alt`), and
+// a screen reader then announces the file name. The page-structure gate found
+// two on eca.directory's /select-list/ (2026-11-30). Coerce at this boundary so
+// no caller can ship it.
+const altText = typeof alt === 'string' ? alt : '';
+
+// Repair before the gate: a `/wp-content/…` URL on a stale host is still the
+// CMS's media, and pointing it at the live origin lets Astro download it.
+const resolvedSrc = repairMediaUrl(src);
+// Narrowed through a local so the <Image> branch always sees a string.
+const authorizedSrc = isAuthorizedImageUrl(resolvedSrc) ? resolvedSrc : undefined;
+// A source behind a holding page / login wall answers `200 text/html` for an
+// upload URL; `inferSize` then throws `NoImageMetadata` and aborts the whole
+// build (staging.nugl.com, 2026-12-22). The probe applies the media proxy's
+// content-type rule at build time: a non-image response is "no image" — the
+// plain-<img> fallback renders and the build continues.
+//
+// `inferSize` is also unbounded (no timeout, no retry): one slow image in a
+// 536-post build threw `FailedToFetchRemoteImageDimensions` and killed the
+// build (nugl.com, 2026-12-22). The probe reads the image head once and
+// reports its dimensions; `<Image width height>` needs no inference. When the
+// dimensions are unknown the plain-<img> fallback renders — a transient probe
+// failure costs optimization, never the build.
+const skippedProbe: ImageProbeResult = { ok: false, contentType: '', reason: '' };
+const probe = authorizedSrc ? await probeRemoteImage(authorizedSrc) : skippedProbe;
+const probedWidth = probe.width;
+const probedHeight = probe.height;
+// `<Image>` requires numeric width/height — only hand it the URL when the
+// probe gave both, otherwise the plain-<img> fallback renders.
+const optimized =
+	authorizedSrc && probe.ok && typeof probedWidth === 'number' && typeof probedHeight === 'number'
+		? { src: authorizedSrc, width: probedWidth, height: probedHeight }
+		: undefined;
+const imageWidth = probedWidth ?? width;
+const imageHeight = probedHeight ?? height;
+---
+
+{optimized ? (
+	<Image
+		src={optimized.src}
+		alt={altText}
+		class={className}
+		{...sizeProps}
+		sizes={sizes ?? '100vw'}
+		width={optimized.width}
+		height={optimized.height}
+		loading={loading}
+		fetchpriority={fetchpriority}
+		decoding="async"
+		style={style}
+	/>
+) : (
+	<img src={resolvedSrc} alt={altText} width={imageWidth} height={imageHeight} class={className} loading={loading} fetchpriority={fetchpriority} decoding="async" style={style} />
+)}

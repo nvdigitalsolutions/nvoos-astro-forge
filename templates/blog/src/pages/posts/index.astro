@@ -1,0 +1,32 @@
+---
+// SPDX-License-Identifier: MIT
+/**
+ * @fileoverview The posts index: every post, newest first.
+ *
+ * Carries the export's truncated flag so a capped mirror is visible rather than
+ * silently shorter.
+ */
+import Base from '../../layouts/Base.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import StoryGrid from '../../components/StoryGrid.astro';
+import { getCollection } from 'astro:content';
+
+const posts = (await getCollection('posts'))
+	.filter((post) => post.data.date)
+	.sort((a, b) => b.data.date.localeCompare(a.data.date));
+const truncated = posts.some((post) => post.data.truncated);
+const pageUrl = Astro.site ? new URL('/posts/', Astro.site).href : undefined;
+---
+
+<Base title="Posts" description="All posts from the source site." canonical={pageUrl}>
+	<article class="posts-index">
+		<PageHeader eyebrow="All" title="Posts" />
+		{truncated && (
+			<p class="notice">
+				This build is incomplete: the source collection exceeded its page cap. Raise
+				<code>maxPages</code> in the site profile and rebuild.
+			</p>
+		)}
+		<StoryGrid posts={posts as any} />
+	</article>
+</Base>

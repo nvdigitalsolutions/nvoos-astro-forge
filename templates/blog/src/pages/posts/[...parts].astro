@@ -1,0 +1,47 @@
+---
+// SPDX-License-Identifier: MIT
+/**
+ * @fileoverview One WordPress post, rendered through the Forge sanitizer.
+ *
+ * Serves `/posts/<id>/<slug>/` (the default shape). A `routes.posts: "flat"`
+ * profile serves the post at `/<slug>/` from `pages/[slug].astro` instead, so
+ * this catch-all emits no paths then (see `lib/post-routes.ts`).
+ *
+ * Exports `getStaticPaths`.
+ */
+import PostDetail from '../../components/PostDetail.astro';
+import { getCollection } from 'astro:content';
+import manifest from '../../../nvoos.json';
+import { postRouteParts, resolvePostRouteShape } from '../../lib/post-routes.ts';
+
+import { entryKey } from '../../lib/cache-keys.ts';
+
+// Post detail URL shape (Proposal 223 §8b.8): `/posts/<id>/<slug>/` (default) or
+// `/<slug>/` when the profile's `routes.posts` is `flat` — the root route owns
+// flat slugs (it out-prioritises this catch-all).
+// NOTE: Astro hoists `getStaticPaths` into its own module chunk, so the shape
+// must be read INSIDE it (a module-level const is not in scope there).
+export async function getStaticPaths() {
+	const shape = resolvePostRouteShape((manifest as { routes?: { posts?: string } }).routes?.posts);
+	if (shape === 'flat') {
+		// The `[slug]` page route serves flat posts; emitting here too would be
+		// a duplicate route (and Astro would keep whichever ran first).
+		return [];
+	}
+	const posts = await getCollection('posts');
+	// Astro 7 spread params are flat slash-joined strings, not arrays.
+	return posts.map((post) => ({
+		params: { parts: postRouteParts(post, shape) },
+		// The sanitized body HTML is extracted HERE (server context) —
+		// getStaticPaths props are serialized and the store's `rendered`
+		// object does not survive that trip; a plain string prop does.
+		props: { post, body: post.rendered?.html },
+		cacheKey: entryKey(post),
+	}));
+}
+
+const postShape = resolvePostRouteShape((manifest as { routes?: { posts?: string } }).routes?.posts);
+const { post, body } = Astro.props;
+---
+
+<PostDetail post={post} body={body} postShape={postShape} />

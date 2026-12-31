@@ -1,0 +1,32 @@
+---
+// SPDX-License-Identifier: MIT
+/**
+ * @fileoverview Quote and review sections rebuilt as blockquotes with citation.
+ *
+ * Attribution is preserved from the source; the blockquote never invents an
+ * author the page did not have.
+ */
+import type { SemanticSection } from '../../forge/semantic.ts';
+import type { SectionTheme } from '../../lib/sections.generated.ts';
+import SectionLinks from './SectionLinks.astro';
+import SectionTitle from './SectionTitle.astro';
+
+interface Props {
+	section: SemanticSection;
+	theme?: SectionTheme;
+}
+
+const { section, theme } = Astro.props;
+const { title, items } = section.slots;
+---
+
+<section class="ds-section ds-body">
+	<SectionTitle title={title} theme={theme} />
+	{items?.map((item) => (
+		<blockquote class="ds-quote">
+			<p>{item.body}</p>
+			{(item.author || item.title) && <footer>— {item.author ?? item.title}</footer>}
+		</blockquote>
+	))}
+	<SectionLinks section={section} />
+</section>
